@@ -1,0 +1,30 @@
+{
+  "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "adapter_dir": "models/warisai_b5_lora",
+  "method": "LoRA-BF16",
+  "seed": 42,
+  "num_sft_examples": 56,
+  "epochs": 3,
+  "learning_rate": 0.0002,
+  "batch_size": 2,
+  "grad_accum": 4,
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "trainable_params": 18464768,
+  "total_params": 1562179072,
+  "train_time_s": 22.16,
+  "epoch_logs": [
+    {
+      "epoch": 1,
+      "avg_loss": 0.5178
+    },
+    {
+      "epoch": 2,
+      "avg_loss": 0.1085
+    },
+    {
+      "epoch": 3,
+      "avg_loss": 0.0378
+    }
+  ]
+}
