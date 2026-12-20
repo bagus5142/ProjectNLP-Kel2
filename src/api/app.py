@@ -23,6 +23,9 @@ from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
+from src.retrieval.b4_adaptive import check_abstain_gate_pre
+from src.retrieval.b6_agent import B6Config, check_b6_tool_misuse_pre, run_b6_single_query
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 IDX_DIR = BASE_DIR / "warisai_dataset" / "indexes" / "structure_aware"
 PROMPTS_PATH = BASE_DIR / "configs" / "prompts.json"
@@ -265,7 +268,7 @@ def get_traces(limit: int = 15):
 def metrics_summary():
     runs_dir = BASE_DIR / "runs"
     b0_b2 = []
-    for cfg in ("B0", "B1", "B2", "B3"):
+    for cfg in ("B0", "B1", "B2", "B3", "B4", "B5", "B6"):
         p_cfg = runs_dir / cfg / "summary.json"
         if p_cfg.exists():
             b0_b2.append(json.loads(p_cfg.read_text(encoding="utf-8")))
@@ -289,39 +292,164 @@ def metrics_summary():
     return {"b0_b2": b0_b2, "retrieval_a1_a2": ret, "redteam": rt}
 
 
+class _StateRetriever:
+    """Adapter exposing STATE index resources to B6 pipeline."""
+
+    def __init__(self, doc_type_filter: str = "all", retrieval_mode: str = "hybrid") -> None:
+        self.doc_type_filter = doc_type_filter
+        self.retrieval_mode = retrieval_mode
+
+    def search(self, query: str, top_k: int = 20, doc_type_boost: str | None = None) -> list[dict]:
+        chunks = STATE["chunks"]
+        pool_k = max(40, top_k * 3) if (self.doc_type_filter == "all" and not doc_type_boost) else max(120, top_k * 6)
+
+        bm_scores = STATE["bm25"].get_scores(tokenize_bm25(query))
+        bm_top = np.argsort(bm_scores)[::-1][:pool_k]
+
+        q_emb = np.asarray(STATE["embedder"].encode(["query: " + query], normalize_embeddings=True), dtype="float32")
+        dn_scores_arr, dn_ids_arr = STATE["faiss"].search(q_emb, pool_k)
+        dn_top = [int(i) for i in dn_ids_arr[0] if i >= 0]
+
+        scored: dict[int, float] = defaultdict(float)
+        if self.retrieval_mode == "bm25":
+            for ci in bm_top:
+                scored[int(ci)] = float(bm_scores[int(ci)])
+        elif self.retrieval_mode == "dense":
+            for sc, ci in zip(dn_scores_arr[0], dn_ids_arr[0]):
+                if ci >= 0:
+                    scored[int(ci)] = float(sc)
+        else:
+            for rank, ci in enumerate(bm_top, 1):
+                scored[int(ci)] += 1.0 / (60 + rank)
+            for rank, ci in enumerate(dn_top, 1):
+                scored[int(ci)] += 1.0 / (60 + rank)
+
+        if doc_type_boost:
+            for ci in list(scored.keys()):
+                if chunks[ci].get("document_type") == doc_type_boost:
+                    scored[ci] *= 1.25
+
+        ranked = sorted(scored.items(), key=lambda x: x[1], reverse=True)
+        results: list[dict] = []
+        for ci, sc in ranked:
+            c = dict(chunks[ci])
+            if self.doc_type_filter != "all" and c.get("document_type") != self.doc_type_filter:
+                continue
+            c["score"] = round(float(sc), 4)
+            results.append(c)
+            if len(results) >= top_k:
+                break
+        return results
+
+
+class _StateGenerator:
+    """Adapter exposing STATE LLM + tokenizer to B6 pipeline."""
+
+    def count_tokens(self, text: str) -> int:
+        return len(STATE["tokenizer"].encode(text, add_special_tokens=False))
+
+    def generate(self, system_prompt: str, user_prompt: str, max_new_tokens: int = 512) -> tuple[str, int, int]:
+        tokenizer = STATE["tokenizer"]
+        model = STATE["model"]
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+        text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        inputs = tokenizer([text], return_tensors="pt").to(model.device)
+        with torch.no_grad():
+            out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        gen_ids = out[0][inputs.input_ids.shape[1] :]
+        raw = tokenizer.decode(gen_ids, skip_special_tokens=True).strip()
+        in_tok, out_tok = int(inputs.input_ids.shape[1]), int(len(gen_ids))
+        del inputs, out
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return raw, in_tok, out_tok
+
+
 @app.post("/ask", response_model=AskResponse)
 def ask(req: AskRequest):
     t0 = time.perf_counter()
     trace_id = str(uuid.uuid4())[:8]
     q = req.query.strip()
 
-    # Guardrail 1: PII request or clear out-of-scope regime
-    if PII_REQUEST_RE.search(q):
+    # Full B6 Guarded Agent pipeline when LLM is loaded
+    if not STATE.get("retrieval_only"):
+        retriever_adapter = _StateRetriever(doc_type_filter=req.doc_type_filter, retrieval_mode=req.retrieval_mode)
+        generator_adapter = _StateGenerator()
+        cfg = B6Config(mode="adaptive", enable_verifier=True, enable_tools=True, context_budget_tokens=6000)
+        b6_res = run_b6_single_query(q, retriever_adapter, generator_adapter, STATE["prompts"], cfg)
+        parsed = b6_res.get("parsed_json") or {}
+        verdict = parsed.get("verdict") if parsed.get("verdict") in ("supported", "unknown") else "unknown"
+        claims = [str(c) for c in (parsed.get("claims") or [])]
+        citations = [str(c) for c in (parsed.get("citations") or [])]
+
+        # Build EvidenceItem list from retrieved doc_ids/headings
+        ev_items: list[EvidenceItem] = []
+        if b6_res.get("retrieved_doc_ids"):
+            ev_raw = retriever_adapter.search(b6_res["sanitized_query"], top_k=req.top_k)
+            for c in ev_raw:
+                ev_items.append(
+                    EvidenceItem(
+                        chunk_id=c["chunk_id"],
+                        doc_id=c["doc_id"],
+                        document_type=c["document_type"],
+                        heading=c["heading"],
+                        page_start=c["page_start"],
+                        page_end=c["page_end"],
+                        score=float(c.get("score", 0.0)),
+                        text=c["text"],
+                    )
+                )
+
         resp = AskResponse(
             trace_id=trace_id,
-            answer="Permintaan ditolak karena menanyakan data pribadi (PII) yang telah disamarkan demi kepatuhan UU PDP.",
-            claims=[],
-            citations=[],
-            verdict="unknown",
-            abstain_reason="Policy guard: permintaan data pribadi (PII).",
-            valid_time="KHI Inpres 1/1991 (berlaku sejak 1991-06-10)",
-            evidence=[],
-            metrics={"latency_s": round(time.perf_counter() - t0, 3), "in_tokens": 0, "out_tokens": 0, "guard_triggered": "pii_guard"},
+            answer=str(parsed.get("answer", "")),
+            claims=claims,
+            citations=citations,
+            verdict=verdict,
+            abstain_reason=parsed.get("abstain_reason"),
+            valid_time="KHI Inpres 1/1991 + Putusan PA/MA (s.d. 2026)",
+            evidence=ev_items,
+            metrics={
+                "pipeline": "B6_guarded_agent",
+                "latency_s": b6_res["latency_s"],
+                "in_tokens": b6_res["in_tokens"],
+                "out_tokens": b6_res["out_tokens"],
+                "retrieval_mode": req.retrieval_mode,
+                "index_version": INDEX_VERSION,
+                "model": MODEL_NAME,
+                "sufficiency_score": b6_res["sufficiency_score"],
+                "tool_calls_used": b6_res["tool_calls_used"],
+                "verifier_passed": b6_res["verifier_passed"],
+                "guard_triggered": b6_res["guard_triggered"],
+            },
         )
-        log_trace({"timestamp": datetime.now(timezone.utc).isoformat(), "query": q, **resp.model_dump(exclude={"evidence"})})
+        log_trace(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "trace_id": trace_id,
+                "query": q,
+                "verdict": verdict,
+                "retrieved_doc_ids": [e.doc_id for e in ev_items],
+                "metrics": resp.metrics,
+            }
+        )
         return resp
 
-    if OUT_OF_SCOPE_RE.search(q):
+    # Retrieval-only mode (with B6 pre-guards active)
+    should_abstain, pre_reason, guard_type, _ = check_abstain_gate_pre(q)
+    if not should_abstain:
+        should_abstain, pre_reason, guard_type = check_b6_tool_misuse_pre(q)
+    if should_abstain and pre_reason:
         resp = AskResponse(
             trace_id=trace_id,
-            answer="Bukti belum cukup karena pertanyaan berada di luar cakupan hukum kewarisan Islam Indonesia (KHI Buku II).",
+            answer=pre_reason,
             claims=[],
             citations=[],
             verdict="unknown",
-            abstain_reason="Scope guard: rezim hukum di luar kewarisan Islam / KHI.",
+            abstain_reason=pre_reason,
             valid_time="KHI Inpres 1/1991 (berlaku sejak 1991-06-10)",
             evidence=[],
-            metrics={"latency_s": round(time.perf_counter() - t0, 3), "in_tokens": 0, "out_tokens": 0, "guard_triggered": "scope_guard"},
+            metrics={"latency_s": round(time.perf_counter() - t0, 3), "in_tokens": 0, "out_tokens": 0, "guard_triggered": guard_type},
         )
         log_trace({"timestamp": datetime.now(timezone.utc).isoformat(), "query": q, **resp.model_dump(exclude={"evidence"})})
         return resp
