@@ -11,10 +11,53 @@ from src.retrieval.b6_agent import (
     check_b6_tool_misuse_pre,
     run_b6_single_query,
 )
-from tests.test_b4_adaptive import SAMPLE_CHUNKS, StubGenerator, StubRetriever
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 PROMPTS = json.loads((BASE_DIR / "configs" / "prompts.json").read_text(encoding="utf-8"))
+
+SAMPLE_CHUNKS = [
+    {
+        "chunk_id": "KHI_001_c180",
+        "doc_id": "KHI_001",
+        "document_type": "normative",
+        "heading": "Pasal 180",
+        "page_start": 50,
+        "text": "Pasal 180 Janda mendapat seperempat bagian bila pewaris tidak meninggalkan anak, dan bila meninggalkan anak maka mendapat seperdelapan bagian.",
+    },
+    {
+        "chunk_id": "KHI_001_c176",
+        "doc_id": "KHI_001",
+        "document_type": "normative",
+        "heading": "Pasal 176",
+        "page_start": 49,
+        "text": "Pasal 176 Anak perempuan bila hanya seorang ia mendapat separoh bagian, bila dua orang atau lebih mereka bersama-sama mendapat dua pertiga bagian.",
+    },
+]
+
+
+class StubRetriever:
+    def __init__(self, responses_by_call: list[list[dict]]) -> None:
+        self.responses = list(responses_by_call)
+        self.calls: list[str] = []
+
+    def search(self, query: str, top_k: int = 20, doc_type_boost: str | None = None):
+        self.calls.append(query)
+        idx = min(len(self.calls) - 1, len(self.responses) - 1)
+        return self.responses[idx][:top_k]
+
+
+class StubGenerator:
+    def __init__(self, outputs: list[str]) -> None:
+        self.outputs = list(outputs)
+        self.calls = 0
+
+    def count_tokens(self, text: str) -> int:
+        return max(1, int(len(text.split()) * 1.3))
+
+    def generate(self, system_prompt: str, user_prompt: str, max_new_tokens: int = 512):
+        idx = min(self.calls, len(self.outputs) - 1)
+        self.calls += 1
+        return self.outputs[idx], 100, 40
 
 
 def test_tool_guard_validates_pydantic_schemas_and_allowlist():
