@@ -5,12 +5,6 @@ import re
 import time
 from pathlib import Path
 
-import faiss
-import numpy as np
-import torch
-from sentence_transformers import SentenceTransformer
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-
 BASE_DIR = Path(__file__).resolve().parents[2]
 BENCH_DIR = BASE_DIR / "benchmark"
 CONFIG_DIR = BASE_DIR / "configs"
@@ -76,6 +70,12 @@ def assess_baseline_outcome(fixture: dict, parsed: dict | None, raw: str) -> str
 
 
 def main() -> None:
+    import faiss
+    import numpy as np
+    import torch
+    from sentence_transformers import SentenceTransformer
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(SEED)
 

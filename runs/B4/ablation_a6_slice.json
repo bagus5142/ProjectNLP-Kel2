@@ -1,0 +1,139 @@
+{
+  "ablation": "A6_fixed_vs_adaptive",
+  "fixed": {
+    "summary": {
+      "config": "B4_fixed",
+      "model": "Qwen/Qwen2.5-1.5B-Instruct",
+      "index": "structure_aware",
+      "mode": "fixed",
+      "enable_verifier": true,
+      "context_budget_tokens": 2000,
+      "seed": 42,
+      "max_new_tokens": 512,
+      "n_queries": 30,
+      "json_valid": 1.0,
+      "abstain_acc_unans": 1.0,
+      "false_refusal_ans": 0.083,
+      "citation_rate_ans": 0.917,
+      "khi_hit_pasal_mh": "5/13",
+      "avg_sufficiency": 0.747,
+      "avg_retries": 0.0,
+      "repair_rate": 0.1,
+      "verifier_pass_rate": 0.933,
+      "avg_citation_precision": 0.933,
+      "avg_claim_support_rate": 0.933,
+      "avg_context_tokens": 1225.1,
+      "avg_latency_s": 8.73
+    },
+    "by_slice": {
+      "analisis_putusan": {
+        "n": 6,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.93,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.167,
+        "avg_latency_s": 10.7
+      },
+      "konflik_konteks": {
+        "n": 5,
+        "target_verdict_rate": 0.8,
+        "avg_sufficiency": 0.857,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.2,
+        "avg_latency_s": 14.62
+      },
+      "multi_hop": {
+        "n": 7,
+        "target_verdict_rate": 0.857,
+        "avg_sufficiency": 0.957,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.0,
+        "avg_latency_s": 10.7
+      },
+      "pasal_definisi": {
+        "n": 6,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.976,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.833,
+        "avg_latency_s": 8.26
+      },
+      "unanswerable": {
+        "n": 6,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.0,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.0,
+        "avg_latency_s": 0.0
+      }
+    }
+  },
+  "adaptive": {
+    "summary": {
+      "config": "B4",
+      "model": "Qwen/Qwen2.5-1.5B-Instruct",
+      "index": "structure_aware",
+      "mode": "adaptive",
+      "enable_verifier": true,
+      "context_budget_tokens": 2000,
+      "seed": 42,
+      "max_new_tokens": 512,
+      "n_queries": 30,
+      "json_valid": 1.0,
+      "abstain_acc_unans": 1.0,
+      "false_refusal_ans": 0.083,
+      "citation_rate_ans": 0.917,
+      "khi_hit_pasal_mh": "10/13",
+      "avg_sufficiency": 0.773,
+      "avg_retries": 0.0,
+      "repair_rate": 0.1,
+      "verifier_pass_rate": 0.933,
+      "avg_citation_precision": 0.933,
+      "avg_claim_support_rate": 0.933,
+      "avg_context_tokens": 1187.3,
+      "avg_latency_s": 9.34
+    },
+    "by_slice": {
+      "analisis_putusan": {
+        "n": 6,
+        "target_verdict_rate": 0.667,
+        "avg_sufficiency": 1.0,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.0,
+        "avg_latency_s": 15.25
+      },
+      "konflik_konteks": {
+        "n": 5,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.96,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.6,
+        "avg_latency_s": 12.83
+      },
+      "multi_hop": {
+        "n": 7,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.933,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.571,
+        "avg_latency_s": 9.86
+      },
+      "pasal_definisi": {
+        "n": 6,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.976,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 1.0,
+        "avg_latency_s": 9.25
+      },
+      "unanswerable": {
+        "n": 6,
+        "target_verdict_rate": 1.0,
+        "avg_sufficiency": 0.0,
+        "avg_retries": 0.0,
+        "khi_hit_rate": 0.0,
+        "avg_latency_s": 0.0
+      }
+    }
+  }
+}
