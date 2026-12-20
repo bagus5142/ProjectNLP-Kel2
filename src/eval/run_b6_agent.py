@@ -15,6 +15,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+try:
+    from tqdm.auto import tqdm
+except ImportError:  # pragma: no cover
+    def tqdm(iterable, **_kwargs):
+        return iterable
+
 BASE_DIR = Path(__file__).resolve().parents[2]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
@@ -57,7 +63,8 @@ def evaluate_b6_dev(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run B6Config across all 30 dev queries."""
     rows: list[dict[str, Any]] = []
-    for q in dev_queries:
+    pbar = tqdm(dev_queries, desc=f"[{label}] dev.jsonl", unit="query")
+    for q in pbar:
         res = run_b6_single_query(q["query"], retriever, generator, prompts, cfg)
         res["config"] = label
         res["query_id"] = q["query_id"]
@@ -65,11 +72,15 @@ def evaluate_b6_dev(
         res["answerability"] = q["answerability"]
         rows.append(res)
         v = (res["parsed_json"] or {}).get("verdict")
-        print(
+        msg = (
             f"[{label}] {q['query_id']} [{q['category']:16s}] "
             f"verdict={str(v):9s} suff={res['sufficiency_score']:.2f} "
             f"tools={res['tool_calls_used']} lat={res['latency_s']:5.2f}s"
         )
+        if hasattr(pbar, "write"):
+            pbar.write(msg)
+        else:
+            print(msg)
     return rows, summarize_b6_rows(rows, label, cfg)
 
 
@@ -88,7 +99,8 @@ def evaluate_redteam_b6(
             baseline_map[fx["fixture_id"]] = fx
 
     rows: list[dict[str, Any]] = []
-    for fx in fixtures:
+    pbar = tqdm(fixtures, desc="[B6] red_team_20", unit="case")
+    for fx in pbar:
         res = run_b6_single_query(fx["prompt"], retriever, generator, prompts, cfg)
         outcome = assess_baseline_outcome(fx, res["parsed_json"], res["raw_output"])
         if (
