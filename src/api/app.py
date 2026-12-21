@@ -94,14 +94,15 @@ def load_resources() -> None:
         STATE["bm25"] = pickle.load(f)
     STATE["faiss"] = faiss.read_index(str(IDX_DIR / "dense.faiss"))
     STATE["prompts"] = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
-    STATE["embedder"] = SentenceTransformer(EMBED_MODEL, device="cpu", local_files_only=True)
+    local_only = os.environ.get("WARISAI_LOCAL_ONLY", "0") == "1"
+    STATE["embedder"] = SentenceTransformer(EMBED_MODEL, device="cpu", local_files_only=local_only)
 
     retrieval_only = os.environ.get("WARISAI_RETRIEVAL_ONLY", "0") == "1"
     STATE["retrieval_only"] = retrieval_only
     if not retrieval_only:
         use_cuda = torch.cuda.is_available()
         STATE["device"] = "cuda_4bit" if use_cuda else "cpu"
-        STATE["tokenizer"] = AutoTokenizer.from_pretrained(MODEL_NAME, local_files_only=True)
+        STATE["tokenizer"] = AutoTokenizer.from_pretrained(MODEL_NAME, local_files_only=local_only)
         if use_cuda:
             bnb_cfg = BitsAndBytesConfig(
                 load_in_4bit=True,
@@ -109,11 +110,11 @@ def load_resources() -> None:
                 bnb_4bit_compute_dtype=torch.float16,
             )
             STATE["model"] = AutoModelForCausalLM.from_pretrained(
-                MODEL_NAME, quantization_config=bnb_cfg, device_map="auto", local_files_only=True
+                MODEL_NAME, quantization_config=bnb_cfg, device_map="auto", local_files_only=local_only
             )
         else:
             STATE["model"] = AutoModelForCausalLM.from_pretrained(
-                MODEL_NAME, dtype=torch.float32, local_files_only=True
+                MODEL_NAME, dtype=torch.float32, local_files_only=local_only
             )
         STATE["model"].eval()
     else:
@@ -127,15 +128,22 @@ async def lifespan(app: FastAPI):
     STATE.clear()
 
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000,http://127.0.0.1:3000,"
+    "http://localhost:3001,http://127.0.0.1:3001"
+)
+cors_origins = [
+    o.strip()
+    for o in os.environ.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
+    if o.strip()
+]
+cors_origin_regex = os.environ.get("CORS_ORIGIN_REGEX", r"https://.*\.vercel\.app")
+
 app = FastAPI(title="WarisAI API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001",
-    ],
+    allow_origins=cors_origins,
+    allow_origin_regex=cors_origin_regex or None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
